@@ -1,0 +1,127 @@
+name: my action test
+description: my action test
+inputs:
+  python-version:
+    description: 'Python version to use'
+    required: false
+    default: '3.14'
+  key:
+    description: 'Key for the python cache'
+    required: false
+    default: ''  # if you don't set a key, it doesn't cache
+  deps:
+    description: 'Extra dependency groups (space separated)'
+    required: false
+    default: ''
+  pydeps:
+    description: 'Extra Python dependency groups (space separated)'
+    required: false
+    default: ''
+  opencl:
+    description: "Install OpenCL?"
+    required: false
+    default: 'false'
+  amd:
+    description: "Install AMD?"
+    required: false
+    default: 'false'
+  cuda:
+    description: "Install CUDA?"
+    required: false
+    default: 'false'
+  ocelot:
+    description: "Install gpuocelot?"
+    required: false
+    default: 'false'
+  webgpu:
+    description: "Install webgpu?"
+    required: false
+    default: 'false'
+  llvm:
+    description: "Install LLVM?"
+    required: false
+    default: 'false'
+  qemu:
+    description: "Install qemu?"
+    required: false
+    default: 'false'
+  ninja:
+    description: "Install ninja?"
+    required: false
+    default: 'false'
+  autogen:
+    description: "Install autogen support packages?"
+    required: false
+    default: 'false'
+
+# NOTE: verify these names against the probe output below on the first run.
+# A wrong name here yields an empty value and costs nothing; the probe prints
+# the complete output set regardless of what is declared here.
+outputs:
+  uv-version:
+    description: 'uv version that was installed'
+    value: ${{ steps.setup-uv.outputs.uv-version }}
+  uv-path:
+    description: 'path to the installed uv binary'
+    value: ${{ steps.setup-uv.outputs.uv-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup environment
+      shell: bash
+      run: |
+        echo "UV_CACHE_DIR=/tmp/.uv-cache" >> "$GITHUB_ENV"
+        echo "OMP_NUM_THREADS=1" >> "$GITHUB_ENV"
+        # no buffers should be over 300MB in CI
+        echo "MAX_BUFFER_SIZE=300000000" >> "$GITHUB_ENV"
+        if [[ "$RUNNER_OS" == "macOS" ]]; then
+          sudo install -d -o "$USER" /opt/venv /opt/python
+        fi
+        echo "VIRTUAL_ENV=/opt/venv/${{ inputs.python-version }}" >> "$GITHUB_ENV"
+        echo "UV_PYTHON_INSTALL_DIR=/opt/python" >> "$GITHUB_ENV"
+        echo "TCC_COMMIT=aade7bafb59641660bc9a0e21ad0a9a4a1ed346e" >> "$GITHUB_ENV"
+
+        # baseline for isolating what setup-uv changes
+        tr ':' '\n' <<< "$PATH" > /tmp/step0-path.txt
+        env | sort \
+          | grep -vE '^(GITHUB_(ENV|PATH|OUTPUT|STATE|STEP_SUMMARY|ACTION|ACTION_PATH|ACTION_REF|ACTION_REPOSITORY)|RUNNER_TRACKING_ID)=' \
+          > /tmp/step0-env.txt || true
+
+    - name: Set up uv
+      id: setup-uv
+      uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
+      with:
+        enable-cache: 'false' # see below for manual caching
+        # flip to 'true' temporarily to observe the Post Set up uv step
+
+    - name: Probe setup-uv
+      shell: bash
+      run: |
+        echo "===== outputs (complete, verbatim) ====="
+        echo '${{ toJSON(steps.setup-uv.outputs) }}'
+
+        tr ':' '\n' <<< "$PATH" > /tmp/probe-path.txt
+        env | sort \
+          | grep -vE '^(GITHUB_(ENV|PATH|OUTPUT|STATE|STEP_SUMMARY|ACTION|ACTION_PATH|ACTION_REF|ACTION_REPOSITORY)|RUNNER_TRACKING_ID)=' \
+          > /tmp/probe-env.txt || true
+
+        echo "===== PATH delta (since end of step 0) ====="
+        diff -u /tmp/step0-path.txt /tmp/probe-path.txt || true
+        echo "===== ENV delta (since end of step 0) ====="
+        diff -u /tmp/step0-env.txt /tmp/probe-env.txt || true
+
+        echo "===== resolved binary ====="
+        command -v uv || echo "uv NOT on PATH"
+        uv --version || true
+
+        echo "===== tool cache layout ====="
+        ls -la "$RUNNER_TOOL_CACHE/uv" 2>/dev/null || echo "(no \$RUNNER_TOOL_CACHE/uv)"
+        find "$RUNNER_TOOL_CACHE/uv" -maxdepth 3 -type d 2>/dev/null | sed -n '1,40p' || true
+
+        echo "===== fallback locations ====="
+        ls -la ~/.local/bin 2>/dev/null || true
+
+        echo "===== cache dir ====="
+        echo "UV_CACHE_DIR=${UV_CACHE_DIR:-<unset>}"
+        du -sh "${UV_CACHE_DIR:-/nonexistent}" 2>/dev/null || echo "(absent)"
