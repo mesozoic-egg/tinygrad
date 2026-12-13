@@ -20,6 +20,58 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  mytestjob:
+    name: mytestjob
+    runs-on: *linux
+    timeout-minutes: 15
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v6
+
+    - name: Probe before
+      shell: bash
+      run: |
+        tr ':' '\n' <<< "$PATH" > /tmp/wf-before-path.txt
+        env | sort \
+          | grep -vE '^(GITHUB_(ENV|PATH|OUTPUT|STATE|STEP_SUMMARY|ACTION|ACTION_PATH|ACTION_REF|ACTION_REPOSITORY)|RUNNER_TRACKING_ID)=' \
+          > /tmp/wf-before-env.txt || true
+
+    - name: Setup Environment
+      id: setup
+      uses: ./.github/actions/my-action-test
+      with:
+        key: torch-backend-pillow-torchvision-et-pt
+        deps: testing_unit
+        pydeps: "pillow torchvision expecttest"
+        llvm: 'true'
+        ninja: 'true'
+
+    - name: Probe after
+      shell: bash
+      run: |
+        tr ':' '\n' <<< "$PATH" > /tmp/wf-after-path.txt
+        env | sort \
+          | grep -vE '^(GITHUB_(ENV|PATH|OUTPUT|STATE|STEP_SUMMARY|ACTION|ACTION_PATH|ACTION_REF|ACTION_REPOSITORY)|RUNNER_TRACKING_ID)=' \
+          > /tmp/wf-after-env.txt || true
+
+        echo "===== PATH diff ====="
+        diff -u /tmp/wf-before-path.txt /tmp/wf-after-path.txt || true
+        echo "===== ENV diff ====="
+        diff -u /tmp/wf-before-env.txt /tmp/wf-after-env.txt || true
+
+        echo "===== composite outputs (as declared) ====="
+        echo '${{ toJSON(steps.setup.outputs) }}'
+
+        echo "===== resolved binary ====="
+        command -v uv || echo "uv NOT on PATH"
+        uv --version || true
+
+        echo "===== tool cache ====="
+        ls -la "$RUNNER_TOOL_CACHE/uv" 2>/dev/null || echo "(no \$RUNNER_TOOL_CACHE/uv)"
+
+        echo "===== uv cache dir ====="
+        echo "UV_CACHE_DIR=${UV_CACHE_DIR:-<unset>}"
+        du -sh "${UV_CACHE_DIR:-/nonexistent}" 2>/dev/null || echo "(absent)"
   docs:
     name: Docs
     runs-on: &linux ${{ github.repository == 'tinygrad/tinygrad' && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.author_association == 'COLLABORATOR')) && 'turin' || 'ubuntu-24.04' }}
